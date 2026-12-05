@@ -28,7 +28,9 @@ def close_db(exc: BaseException | None = None) -> None:
 def init_db() -> None:
     """Apply schema.sql. Run once per deploy, not on every worker start,
     so concurrent gunicorn workers do not race on CREATE TABLE."""
-    with psycopg.connect(current_app.config["DATABASE_URL"], autocommit=True) as conn:
+    with psycopg.connect(
+        current_app.config["DATABASE_URL"], autocommit=True, connect_timeout=5
+    ) as conn:
         conn.execute(SCHEMA_PATH.read_text())
 
 
