@@ -1,0 +1,55 @@
+# Local and single-host deployment: PostgreSQL + one-shot schema migration + web app.
+# Usage: cp .env.example .env  (edit the password), then: docker compose up -d --build
+name: notes
+
+x-app-env: &app-env
+  # Password must be URL-safe (letters, digits, - _ . ~) because it is embedded in a URL.
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:?set POSTGRES_DB in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # No `ports:`: the database is reachable only from containers on this network.
+
+  migrate:
+    image: notes-app:local
+    build: ./app
+    command: ["flask", "--app", "notes", "init-db"]
+    environment: *app-env
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  web:
+    image: notes-app:local
+    build: ./app
+    restart: unless-stopped
+    environment: *app-env
+    ports:
+      # Loopback only: on the VM, Nginx is the public entry point and proxies to this.
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true          # app writes nothing to disk...
+    tmpfs:
+      - /tmp                 # ...except gunicorn's worker heartbeat files
+    cap_drop: [ALL]          # binds to 8000 (>1024), needs no Linux capabilities
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  db-data:
